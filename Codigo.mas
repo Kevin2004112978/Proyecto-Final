@@ -1,0 +1,650 @@
+ORG 100
+/ =====================================================================
+/  SNAKE EN MARIE.JS  -  VERSION COMPLETA Y COMPACTA (por turnos)
+/  Tablero + serpiente + movimiento + comida + crecimiento + puntaje
+/  + colisiones + fin de partida
+/ =====================================================================
+/
+/  COMO JUGAR
+/    1. Assemble y luego Continue. Se dibuja el tablero.
+/    2. En el panel Inputs escribe un numero y presiona Enter. Por defecto:
+/         1 = Arriba    2 = Abajo    3 = Izquierda    4 = Derecha
+/       Esos numeros se pueden cambiar en DirArriba; DirAbajo; DirIzquierda
+/       y DirDerecha: pueden ser cualquier numero pero los 4 deben ser distintos.
+/       Cada numero es un turno y la serpiente avanza UNA celda.
+/    3. Cualquier numero que no sea una de las 4 teclas se ignora y se pide otro.
+/       Un giro de 180 grados tambien se ignora (si Largo > 1).
+/    4. Output log muestra el puntaje: al inicio (0) y cada vez que comes.
+/
+/  COLORES (display de 15 bits: 0RRRRRGGGGGBBBBB)
+/    Fondo  = azul    001F      Cuerpo = negro  0000
+/    Cabeza = blanco  7FFF      Comida = rojo   7C00
+/
+/  EL TABLERO
+/    El display 16x16 esta en la memoria 0F00..0FFF (una palabra por celda).
+/    Cada celda tiene un NUMERO DE CELDA:   celda = fila*16 + columna
+/    (fila y columna van de 0 a 15). Su direccion es 0F00 + celda.
+/    Ejemplo: fila 8 columna 6  ->  8*16 + 6 = 134.
+/
+/  LA SERPIENTE EN MEMORIA
+/    Se guarda en una COLA CIRCULAR de 256 palabras en 0A00..0AFF.
+/    Cada palabra guarda el numero de celda de un segmento.
+/    El orden va de la cola (segmento mas viejo) a la cabeza (el mas nuevo).
+/       PunteroCola   = direccion donde esta el segmento mas viejo
+/       PunteroCabeza = direccion donde esta la cabeza
+/    Al avanzar: la nueva cabeza se agrega al final de la cola circular y
+/    (si no comio) se descarta el segmento mas viejo. Si comio no se
+/    descarta nada y por eso la serpiente crece una celda.
+/
+/  POSICION Y DIRECCION INICIALES
+/    La serpiente empieza en la fila 8 con 3 celdas: columnas 6 y 7 (cuerpo)
+/    y columna 8 (cabeza). Mira a la derecha (Direccion = DirDerecha).
+/    Las comidas salen en el orden de la TABLA DE COMIDAS (TablaComida):
+/    35; 104; 32; 16; 48; 137; 152; 50; 51; 219. Despues de la decima la
+/    tabla vuelve a empezar en la 35. Si la celda que toca esta ocupada por
+/    la serpiente la comida sale en la siguiente celda libre.
+/
+/  QUE VARIABLE GUARDA QUE (representacion en memoria)
+/    - Cabeza ............. CabezaColumna; CabezaFila; CabezaCelda
+/    - Cuerpo y su orden .. cola circular 0A00..0AFF (de PunteroCola al
+/                           PunteroCabeza; del segmento mas viejo al mas nuevo)
+/    - Largo .............. Largo
+/    - Direccion actual ... Direccion (1..4)
+/    - Posicion del punto . BusquedaDesde guarda la celda de la comida; ademas
+/                           la comida se ve en el display con ColorComida
+/    - Lista de comidas ... TablaComida (10 celdas seguidas en memoria) y
+/                           PunteroTablaComida = direccion de la que toca
+/    - Puntaje ............ Puntaje
+/    - Estado de la partida El juego esta en curso mientras se repite el bucle
+/                           de turnos. Termina al llegar a MostrarFin; que
+/                           hace Output de 999 u 888; Output del puntaje y Halt
+/
+/  CHOQUES USANDO EL DISPLAY
+/    Para saber que hay en una celda se LEE SU COLOR en el display:
+/       color fondo  = libre      color comida = hay comida
+/       cualquier otro color = ocupada por la serpiente
+/
+/  COMO SE IDENTIFICA EL FIN DEL JUEGO
+/    El programa salta a FinPorChoque cuando la nueva cabeza:
+/      - sale del tablero (columna o fila fuera de 0..15); o
+/      - entra a una celda ocupada por la serpiente (salvo la celda de la
+/        cola: esa se libera en el mismo turno y entrar a ella es valido).
+/    Salta a FinTableroCompleto si ya no queda ninguna celda libre.
+/    En ambos casos hace Output del codigo y del puntaje final y Halt:
+/        999 = choque         888 = tablero completo
+/
+/  PSEUDOCODIGO DE UN TURNO
+/    1. DireccionPedida = PedirDireccion   (valida: 1..4 y sin giro de 180)
+/    2. NuevaColumna;NuevaFila = cabeza + movimiento segun la direccion
+/    3. Si esta fuera del tablero -> fin por choque
+/    4. ColorDestino = color de la celda destino
+/       comida  -> ComioEnEsteTurno = 1
+/       libre   -> sigue (ComioEnEsteTurno = 0)
+/       ocupada -> fin por choque (salvo que sea la cola)
+/    5. La cabeza vieja se pinta de cuerpo
+/    6. Si NO comio: se borra la cola (color fondo) y avanza PunteroCola
+/       Si comio: Largo+1; Puntaje+1; Output Puntaje (la cola no se mueve)
+/    7. La nueva celda entra a la cola circular y se pinta de cabeza
+/    8. Si comio: ColocarComida (toma la siguiente celda de TablaComida;
+/       si esta ocupada busca la siguiente celda libre)
+/
+/  GUIA RAPIDA: SI TE PIDEN CAMBIAR ALGO; DONDE TOCAR
+/    - Colores ............ ColorFondo; ColorCuerpo; ColorCabeza; ColorComida
+/    - Teclas de entrada .. DirArriba; DirAbajo; DirIzquierda; DirDerecha
+/                           (pueden ser cualquier numero; deben ser distintos)
+/    - Puntos por comida .. bloque Crecer (el Add Uno del Puntaje)
+/    - Crecimiento ........ bloque Crecer (el Add Uno del Largo)
+/    - Pared que atraviesa  bloque VerificarParedes (teletransporte)
+/    - Posiciones de comida TablaComida (los DEC de la tabla; en orden)
+/    - Primera comida ..... el primer numero de TablaComida (el 35)
+/    - Solo N comidas ..... ComidasTotales (ver bloque ColocarComida)
+/    - Posicion y largo ... bloque 1 (segmentos iniciales) y la seccion de
+/      inicial               datos "Configuracion inicial"
+/    - Codigos de fin ..... CodigoFinPorChoque; CodigoTableroCompleto
+/ =====================================================================
+
+
+/ =====================================================================
+/  1. INICIO: tablero limpio; serpiente inicial; primera comida
+/ =====================================================================
+Inicio, JnS LimpiarTablero    / pinta las 256 celdas con el color de fondo
+
+        / --- preparar la cola circular de la serpiente ---
+        / PunteroCola apunta al primer lugar del buffer (donde ira el
+        / segmento mas viejo). PunteroCabeza arranca UNA POSICION ANTES
+        / del buffer: asi el primer AgregarSegmento deja el 1er segmento
+        / justo en el primer lugar del buffer.
+        Load BufferInicio
+        Store PunteroCola
+        Subt Uno
+        Store PunteroCabeza
+
+        / --- segmentos iniciales: se agregan de la cola hacia la cabeza ---
+        / Cada uno se guarda en la cola circular (AgregarSegmento usa
+        / NuevaCelda) y se pinta en el display (PintarCelda usa ParamCelda
+        / y ParamColor). Es la misma mecanica que usa el juego al moverse.
+        Load CeldaSegmento1   / segmento 1 (la cola): fila 8 columna 6
+        Store NuevaCelda
+        Store ParamCelda
+        Load ColorCuerpo
+        Store ParamColor
+        JnS AgregarSegmento
+        JnS PintarCelda
+        Load CeldaSegmento2   / segmento 2 (cuerpo): fila 8 columna 7
+        Store NuevaCelda
+        Store ParamCelda
+        Load ColorCuerpo
+        Store ParamColor
+        JnS AgregarSegmento
+        JnS PintarCelda
+        Load CeldaSegmento3   / segmento 3 (la cabeza): fila 8 columna 8
+        Store NuevaCelda
+        Store ParamCelda
+        Load ColorCabeza      / la cabeza lleva su propio color
+        Store ParamColor
+        JnS AgregarSegmento
+        JnS PintarCelda
+
+        / --- variables iniciales de la partida ---
+        Load LargoInicial
+        Store Largo
+        Load ColumnaCabezaInicial
+        Store CabezaColumna
+        Load FilaCabezaInicial
+        Store CabezaFila
+        Load CeldaSegmento3
+        Store CabezaCelda
+        Load DirDerecha       / MODIFICAR: direccion con la que empieza (derecha)
+        Store Direccion
+        Load Cero
+        Store Puntaje
+
+        / --- puntaje inicial y primera comida ---
+        Load Puntaje
+        Output                / muestra el puntaje inicial (0)
+        Load TablaComidaIni
+        Store PunteroTablaComida / la primera comida es la 1a celda de la tabla
+        JnS ColocarComida
+
+
+/ =====================================================================
+/  2. BUCLE DEL JUEGO: cada vuelta es un turno
+/ =====================================================================
+BucleDelJuego, JnS PedirDireccion   / deja la direccion valida en DireccionPedida
+
+        / --- 2.1 calcular la celda destino (NuevaColumna; NuevaFila) ---
+        / Se parte de la posicion de la cabeza y se mueve una celda segun la
+        / direccion: arriba y abajo cambian la fila; izquierda y derecha
+        / cambian la columna.
+        Load CabezaColumna
+        Store NuevaColumna
+        Load CabezaFila
+        Store NuevaFila
+        Load DireccionPedida
+        Subt DirArriba
+        Skipcond 400          / es Arriba ?
+        Jump ProbarAbajo
+        Load NuevaFila
+        Subt Uno              / arriba: fila - 1
+        Store NuevaFila
+        Jump VerificarParedes
+ProbarAbajo, Load DireccionPedida
+        Subt DirAbajo
+        Skipcond 400          / es Abajo ?
+        Jump ProbarIzquierda
+        Load NuevaFila
+        Add Uno               / abajo: fila + 1
+        Store NuevaFila
+        Jump VerificarParedes
+ProbarIzquierda, Load DireccionPedida
+        Subt DirIzquierda
+        Skipcond 400          / es Izquierda ?
+        Jump HaciaDerecha
+        Load NuevaColumna
+        Subt Uno              / izquierda: columna - 1
+        Store NuevaColumna
+        Jump VerificarParedes
+HaciaDerecha, Load NuevaColumna
+        Add Uno               / derecha: columna + 1
+        Store NuevaColumna
+
+        / --- 2.2 choque con la pared ---
+        / La columna y la fila destino deben estar entre 0 y 15. Si alguna
+        / se sale; el juego termina (no hay teletransporte).
+        / MODIFICAR: para que la serpiente aparezca al otro lado del tablero
+        / aqui se cambiarian las coordenadas en vez de saltar a FinPorChoque.
+VerificarParedes, Load NuevaColumna
+        Store ParamCoordenada
+        JnS CoordenadaValida  / AC = 1 si esta entre 0 y 15; 0 si no
+        Skipcond 800          / AC > 0 -> valida; salta el Jump
+        Jump FinPorChoque
+        Load NuevaFila
+        Store ParamCoordenada
+        JnS CoordenadaValida
+        Skipcond 800
+        Jump FinPorChoque
+
+        / --- 2.3 que hay en la celda destino ---
+        JnS CalcularCelda     / AC = NuevaFila*16 + NuevaColumna
+        Store NuevaCelda      / numero de la celda destino
+        Store ParamCelda
+        JnS LeerColor         / AC = color actual de esa celda
+        Store ColorDestino
+
+        / --- 2.4 comida; libre u ocupada ---
+        / Los tres casos posibles segun el color de la celda destino:
+        /   comida  -> la serpiente come (ya no hay que revisar choques)
+        /   fondo   -> celda libre: movimiento normal
+        /   otro    -> celda ocupada por la serpiente: choque; salvo que
+        /              sea la celda de la cola; que se libera en este turno
+        Load Cero
+        Store ComioEnEsteTurno / por defecto no come
+        Load ColorDestino
+        Subt ColorComida
+        Skipcond 400          / color = comida ?
+        Jump RevisarLibre
+        Load Uno
+        Store ComioEnEsteTurno / hay comida: la serpiente come
+        Jump MoverSerpiente
+RevisarLibre, Load ColorDestino
+        Subt ColorFondo
+        Skipcond 400          / color = fondo ?
+        Jump RevisarCola
+        Jump MoverSerpiente   / celda libre
+RevisarCola, LoadI PunteroCola    / AC = celda de la cola
+        Subt NuevaCelda
+        Skipcond 400          / la celda destino es la celda de la cola ?
+        Jump FinPorChoque     / no: es cuerpo; choque
+        / si: valido; sigue a MoverSerpiente (como no comio la cola se libera)
+
+
+/ =====================================================================
+/  3. MOVER LA SERPIENTE (el movimiento ya fue validado)
+/ =====================================================================
+MoverSerpiente, Load CabezaCelda   / la cabeza vieja pasa a ser cuerpo
+        Store ParamCelda
+        Load ColorCuerpo
+        Store ParamColor
+        JnS PintarCelda
+
+        Load ComioEnEsteTurno
+        Skipcond 400          / comio = 0 ?
+        Jump Crecer
+
+        / --- no comio: se borra la cola y PunteroCola avanza ---
+        LoadI PunteroCola     / AC = celda de la cola
+        Store ParamCelda
+        Load ColorFondo
+        Store ParamColor
+        JnS PintarCelda       / la cola se pinta con el color de fondo
+        Load PunteroCola
+        Store ParamPuntero
+        JnS SiguientePuntero  / avanza con vuelta circular
+        Store PunteroCola
+        Jump AgregarCabeza
+
+        / --- comio: la cola NO se mueve; la serpiente crece ---
+        / MODIFICAR: puntos por comida (Add Uno del Puntaje) y cuanto crece
+        / por comida (Add Uno del Largo).
+Crecer, Load Largo
+        Add Uno
+        Store Largo
+        Load Puntaje
+        Add Uno
+        Store Puntaje
+        Output                / muestra el puntaje tras comer
+
+AgregarCabeza, JnS AgregarSegmento   / NuevaCelda entra a la cola circular
+
+        / actualizar la posicion de la cabeza
+        Load NuevaColumna
+        Store CabezaColumna
+        Load NuevaFila
+        Store CabezaFila
+        Load NuevaCelda
+        Store CabezaCelda
+        Load DireccionPedida
+        Store Direccion       / la direccion cambia solo si hubo movimiento
+
+        / dibujar la nueva cabeza
+        Load NuevaCelda
+        Store ParamCelda
+        Load ColorCabeza
+        Store ParamColor
+        JnS PintarCelda
+
+        / si comio hay que poner otra comida; si no; otro turno
+        Load ComioEnEsteTurno
+        Skipcond 400          / comio = 0 ?
+        Jump PonerOtraComida
+        Jump BucleDelJuego
+PonerOtraComida, JnS ColocarComida
+        Jump BucleDelJuego
+
+
+/ =====================================================================
+/  4. FIN DEL JUEGO: Output del codigo; Output del puntaje; Halt
+/  Los dos finales cargan su codigo y comparten el mismo cierre.
+/ =====================================================================
+FinPorChoque, Load CodigoFinPorChoque     / 999
+        Jump MostrarFin
+FinTableroCompleto, Load CodigoTableroCompleto   / 888
+MostrarFin, Output            / muestra el codigo de fin
+        Load Puntaje
+        Output                / muestra el puntaje final
+        Halt                  / detiene el programa
+
+
+/ =====================================================================
+/  5. SUBRUTINAS
+/  JnS guarda la direccion de retorno en la 1a palabra de la subrutina
+/  y se vuelve con JumpI. Los datos se pasan por variables.
+/ =====================================================================
+
+/ LimpiarTablero: pinta las 256 celdas con ColorFondo
+/ Sirve para dejar el display limpio antes de dibujar la serpiente.
+LimpiarTablero, HEX 0
+        Load DisplayInicio
+        Store PunteroLimpiar
+        Load TotalCeldas
+        Store ContadorLimpiar
+BucleLimpiar, Load ColorFondo
+        StoreI PunteroLimpiar / escribe el color en la celda actual
+        Load PunteroLimpiar
+        Add Uno
+        Store PunteroLimpiar  / pasa a la celda siguiente
+        Load ContadorLimpiar
+        Subt Uno
+        Store ContadorLimpiar
+        Skipcond 400          / quedan celdas ?
+        Jump BucleLimpiar
+        JumpI LimpiarTablero
+
+/ PintarCelda: pinta la celda ParamCelda con el color ParamColor
+/ Es la unica forma que usa el programa para dibujar en el display.
+PintarCelda, HEX 0
+        Load DisplayInicio
+        Add ParamCelda
+        Store PunteroPintar   / direccion de la celda en el display
+        Load ParamColor
+        StoreI PunteroPintar
+        JumpI PintarCelda
+
+/ LeerColor: devuelve en AC el color actual de la celda ParamCelda
+/ Sirve para saber si una celda esta libre; tiene comida u esta ocupada.
+LeerColor, HEX 0
+        Load DisplayInicio
+        Add ParamCelda
+        Store PunteroLeer
+        LoadI PunteroLeer
+        JumpI LeerColor
+
+/ CalcularCelda: devuelve en AC  NuevaFila*16 + NuevaColumna
+/ (multiplica por 16 sumando consigo mismo 4 veces: x2; x4; x8; x16)
+CalcularCelda, HEX 0
+        Load NuevaFila
+        Add NuevaFila         / x2
+        Store TempMultiplicar
+        Add TempMultiplicar   / x4
+        Store TempMultiplicar
+        Add TempMultiplicar   / x8
+        Store TempMultiplicar
+        Add TempMultiplicar   / x16
+        Add NuevaColumna
+        JumpI CalcularCelda
+
+/ CoordenadaValida: devuelve en AC 1 si ParamCoordenada esta entre 0 y 15
+/ y 0 en otro caso. Se usa para detectar choques con la pared.
+CoordenadaValida, HEX 0
+        Load ParamCoordenada
+        Skipcond 000          / es negativa ?
+        Jump RevisarLimiteAlto
+        Jump CoordenadaMala
+RevisarLimiteAlto, Load ParamCoordenada
+        Subt LadoTablero
+        Skipcond 000          / es menor que 16 ?
+        Jump CoordenadaMala
+        Load Uno
+        JumpI CoordenadaValida
+CoordenadaMala, Load Cero
+        JumpI CoordenadaValida
+
+/ SiguientePuntero: avanza ParamPuntero una posicion en la cola circular
+/ y da la vuelta al llegar a BufferFin. Devuelve el resultado en AC.
+SiguientePuntero, HEX 0
+        Load ParamPuntero
+        Add Uno
+        Store ParamPuntero
+        Subt BufferFin
+        Skipcond 400          / llego al final del buffer ?
+        Jump PunteroListo
+        Load BufferInicio
+        Store ParamPuntero    / da la vuelta al inicio
+PunteroListo, Load ParamPuntero
+        JumpI SiguientePuntero
+
+/ AgregarSegmento: mete NuevaCelda en la cola circular como nueva cabeza
+AgregarSegmento, HEX 0
+        Load PunteroCabeza
+        Store ParamPuntero
+        JnS SiguientePuntero
+        Store PunteroCabeza   / PunteroCabeza apunta al nuevo segmento
+        Load NuevaCelda
+        StoreI PunteroCabeza  / guarda la celda en el buffer
+        JumpI AgregarSegmento
+
+/ PedirDireccion: repite el Input hasta recibir una de las 4 teclas validas
+/ (DirArriba; DirAbajo; DirIzquierda o DirDerecha) que no sea un giro de 180.
+/ Funciona con CUALQUIER numero que se asigne a las teclas (deben ser distintos).
+/ Deja el resultado en DireccionPedida.
+PedirDireccion, HEX 0
+LeerEntrada, Input
+        Store DireccionPedida
+
+        / 1) la entrada debe ser una de las 4 teclas; ademas se guarda cual es
+        /    la direccion OPUESTA a la pedida (en DireccionOpuesta)
+        Subt DirArriba
+        Skipcond 400          / es la tecla de Arriba ?
+        Jump EsAbajo
+        Load DirAbajo
+        Store DireccionOpuesta   / lo opuesto de arriba es abajo
+        Jump ValidarGiro
+EsAbajo, Load DireccionPedida
+        Subt DirAbajo
+        Skipcond 400          / es la tecla de Abajo ?
+        Jump EsIzquierda
+        Load DirArriba
+        Store DireccionOpuesta   / lo opuesto de abajo es arriba
+        Jump ValidarGiro
+EsIzquierda, Load DireccionPedida
+        Subt DirIzquierda
+        Skipcond 400          / es la tecla de Izquierda ?
+        Jump EsDerecha
+        Load DirDerecha
+        Store DireccionOpuesta   / lo opuesto de izquierda es derecha
+        Jump ValidarGiro
+EsDerecha, Load DireccionPedida
+        Subt DirDerecha
+        Skipcond 400          / es la tecla de Derecha ?
+        Jump LeerEntrada      / no es ninguna de las 4 teclas: pedir otra
+        Load DirIzquierda
+        Store DireccionOpuesta   / lo opuesto de derecha es izquierda
+
+        / 2) rechaza el giro de 180 grados (solo si Largo > 1)
+        / Es un giro de 180 si la opuesta de lo pedido es la direccion actual.
+ValidarGiro, Load Largo
+        Subt Uno
+        Skipcond 800          / Largo - 1 > 0 ?
+        Jump DireccionAceptada   / Largo = 1: cualquier giro vale
+        Load DireccionOpuesta
+        Subt Direccion
+        Skipcond 400          / la opuesta de lo pedido es la direccion actual ?
+        Jump DireccionAceptada   / no: giro permitido
+        Jump LeerEntrada      / si: giro de 180 grados; pedir otra
+DireccionAceptada, JumpI PedirDireccion
+
+/ ColocarComida: pone la comida en la siguiente celda de TablaComida.
+/   1) Lee la celda a la que apunta PunteroTablaComida (LoadI) y la deja
+/      en BusquedaDesde.
+/   2) Avanza PunteroTablaComida. Si llega a TablaComidaFin (la marca de
+/      fin) vuelve a TablaComidaIni: despues de la decima sale otra vez la 1a.
+/   3) Desde BusquedaDesde busca la primera celda LIBRE (da la vuelta en
+/      255). Si la celda de la tabla esta libre se usa esa misma; si esta
+/      ocupada por la serpiente se usa la siguiente libre.
+/      Si recorre las 256 celdas y ninguna esta libre -> tablero completo.
+/
+/ OPCIONAL: que salgan solo 10 comidas (ComidasTotales = 10)
+/   Agrega este dato en la seccion "Variables de la comida":
+/       ComidasTotales,    DEC 10   / comidas que quedan por poner
+/   y estas 5 lineas justo debajo de  ColocarComida; HEX 0  (antes del LoadI):
+/       Load ComidasTotales
+/       Skipcond 800              / quedan comidas por poner ?
+/       JumpI ColocarComida       / no: vuelve sin poner comida
+/       Subt Uno
+/       Store ComidasTotales
+/   Asi salen exactamente las 10 de la tabla; el puntaje llega a 10 y despues
+/   ya no aparece comida (el juego sigue hasta que choques).
+ColocarComida, HEX 0
+        / --- 1) celda que toca segun la tabla ---
+        LoadI PunteroTablaComida / AC = numero guardado en la tabla
+        Store BusquedaDesde   / la busqueda empieza en esa celda
+
+        / --- 2) avanzar el puntero de la tabla (con vuelta al inicio) ---
+        Load PunteroTablaComida
+        Add Uno
+        Store PunteroTablaComida / ahora apunta a la siguiente comida
+        Subt TablaComidaFin
+        Skipcond 400          / llego a la marca de fin de la tabla ?
+        Jump BuscarLibre      / no: sigue
+        Load TablaComidaIni
+        Store PunteroTablaComida / si: vuelve a la primera comida
+
+        / --- 3) buscar celda libre desde BusquedaDesde ---
+BuscarLibre, Load BusquedaDesde
+        Store CeldaCandidata
+        Load TotalCeldas
+        Store IntentosRestantes
+ProbarCandidata, Load CeldaCandidata
+        Store ParamCelda
+        JnS LeerColor
+        Subt ColorFondo
+        Skipcond 400          / color = fondo -> celda libre
+        Jump SiguienteCandidata
+
+        / celda libre: se pinta la comida
+        Load CeldaCandidata
+        Store BusquedaDesde   / recuerda donde quedo la comida
+        Load ColorComida
+        Store ParamColor
+        JnS PintarCelda       / ParamCelda ya tiene la celda candidata
+        JumpI ColocarComida
+
+        / celda ocupada: probar la siguiente
+SiguienteCandidata, Load CeldaCandidata
+        Add Uno
+        Store CeldaCandidata
+        Subt TotalCeldas
+        Skipcond 400          / paso de la ultima celda ?
+        Jump DescontarIntento
+        Load Cero
+        Store CeldaCandidata  / da la vuelta al inicio del tablero
+DescontarIntento, Load IntentosRestantes
+        Subt Uno
+        Store IntentosRestantes
+        Skipcond 400          / quedan intentos ?
+        Jump ProbarCandidata
+        Jump FinTableroCompleto
+
+
+/ =====================================================================
+/  6. DATOS
+/ =====================================================================
+
+/ ---- Colores (RGB 5-5-5) ----
+ColorFondo,  HEX 001F        / MODIFICAR: azul   (fondo del tablero)
+ColorCuerpo, HEX 0000        / MODIFICAR: negro  (cuerpo de la serpiente)
+ColorCabeza, HEX 7FFF        / MODIFICAR: blanco (cabeza de la serpiente)
+ColorComida, HEX 7C00        / MODIFICAR: rojo   (comida)
+
+/ ---- Direcciones de entrada ----
+DirArriba,    DEC 1          / MODIFICAR: numero de cada tecla (puede ser cualquiera
+DirAbajo,     DEC 2          / pero los cuatro deben ser distintos)
+DirIzquierda, DEC 3
+DirDerecha,   DEC 4
+
+/ ---- Configuracion inicial ----
+LargoInicial,         DEC 3  / MODIFICAR: largo con el que empieza (ver bloque 1)
+ColumnaCabezaInicial, DEC 8  / columna de la cabeza al empezar
+FilaCabezaInicial,    DEC 8  / fila de la cabeza al empezar
+CeldaSegmento1,       DEC 134  / fila 8; columna 6 (la cola)
+CeldaSegmento2,       DEC 135  / fila 8; columna 7
+CeldaSegmento3,       DEC 136  / fila 8; columna 8 (la cabeza)
+
+/ ---- Codigos que se muestran al terminar ----
+CodigoFinPorChoque,    DEC 999  / MODIFICAR: codigo de choque
+CodigoTableroCompleto, DEC 888  / MODIFICAR: codigo de tablero completo
+
+/ ---- Constantes generales ----
+Cero,  DEC 0
+Uno,   DEC 1
+LadoTablero,   DEC 16        / celdas por fila (y por columna)
+TotalCeldas,   DEC 256       / celdas del tablero (16*16)
+DisplayInicio, HEX 0F00      / primera celda del display
+BufferInicio,  HEX 0A00      / inicio de la cola circular de la serpiente
+BufferFin,     HEX 0B00      / fin de la cola circular (0A00 + 256)
+
+/ ---- Variables de la serpiente ----
+CabezaColumna, DEC 0         / columna de la cabeza (0..15)
+CabezaFila,    DEC 0         / fila de la cabeza (0..15)
+CabezaCelda,   DEC 0         / numero de celda de la cabeza
+Direccion,     DEC 0         / direccion actual (el numero de su tecla)
+Largo,         DEC 0         / largo de la serpiente
+Puntaje,       DEC 0         / puntaje (comidas recogidas)
+PunteroCola,   DEC 0         / direccion en el buffer del segmento mas viejo
+PunteroCabeza, DEC 0         / direccion en el buffer de la cabeza
+
+/ ---- Variables del turno ----
+DireccionPedida,  DEC 0      / direccion que ingreso el jugador este turno
+DireccionOpuesta, DEC 0      / la tecla opuesta a la pedida (para el giro de 180)
+NuevaColumna,     DEC 0      / columna de la celda destino
+NuevaFila,        DEC 0      / fila de la celda destino
+NuevaCelda,       DEC 0      / numero de la celda destino
+ColorDestino,     DEC 0      / color que hay en la celda destino
+ComioEnEsteTurno, DEC 0      / 1 si la cabeza llego a la comida; 0 si no
+
+/ ---- Tabla de comidas ----
+/ MODIFICAR: las posiciones de la comida son los DEC de TablaComida; en el
+/ orden en que van a salir. Cada una debe estar entre 0 y 255
+/ (celda = fila*16 + columna). Solo el primer numero lleva etiqueta; los
+/ demas son lineas DEC seguidas. Se pueden poner mas o menos de 10:
+/ TablaComidaFinal tiene que quedar justo despues del ultimo numero.
+TablaComidaIni,     ADR TablaComida       / direccion donde empieza la tabla
+TablaComidaFin,     ADR TablaComidaFinal  / direccion justo despues de la ultima comida
+TablaComida,        DEC 35       / 1a comida: fila 2  columna 3
+                    DEC 104      / 2a comida: fila 6  columna 8
+                    DEC 32       / 3a comida: fila 2  columna 0
+                    DEC 16       / 4a comida: fila 1  columna 0
+                    DEC 48       / 5a comida: fila 3  columna 0
+                    DEC 137      / 6a comida: fila 8  columna 9
+                    DEC 152      / 7a comida: fila 9  columna 8
+                    DEC 50       / 8a comida: fila 3  columna 2
+                    DEC 51       / 9a comida: fila 3  columna 3
+                    DEC 219      / 10a comida: fila 13 columna 11
+TablaComidaFinal,   DEC 0        / marca el final de la tabla (NO es una comida)
+
+/ ---- Variables de la comida ----
+PunteroTablaComida, DEC 0    / direccion de la celda de la tabla que toca
+BusquedaDesde,     DEC 0     / celda desde donde empieza la busqueda de comida
+CeldaCandidata,    DEC 0     / celda que se esta probando para la comida
+IntentosRestantes, DEC 0     / celdas que faltan por probar
+
+/ ---- Parametros y temporales de las subrutinas ----
+ParamCelda,       DEC 0      / celda a pintar o leer
+ParamColor,       DEC 0      / color con el que se pinta
+ParamPuntero,     DEC 0      / puntero que se avanza en la cola circular
+ParamCoordenada,  DEC 0      / columna o fila que se valida
+TempMultiplicar,  DEC 0      / temporal de CalcularCelda
+PunteroLimpiar,   DEC 0
+ContadorLimpiar,  DEC 0
+PunteroPintar,    DEC 0
+PunteroLeer,      DEC 0
