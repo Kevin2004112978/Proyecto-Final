@@ -12,7 +12,6 @@ Proyecto final de **Organización de Computadores (USFQ)**: un juego de Snake po
 |---|---|
 | `Codigo.mas` | Programa completo del juego en ensamblador MARIE (376 palabras, ensambla sin errores en MARIE.js). |
 | `scripts/` | Herramienta auxiliar en Python (solo biblioteca estándar) que genera al azar las posiciones de comida, los colores y las teclas de dirección. No forma parte del juego: solo prepara los datos. |
-| `Script.zip` | La misma herramienta de Python, comprimida tal como se entregó. |
 | `Poster.pdf` | Póster del proyecto. |
 
 ## Cómo jugar
